@@ -220,8 +220,22 @@ const TURNI = (function () {
     const gaps = []; for (let i = 1; i < ys.length; i++) gaps.push(ys[i - 1] - ys[i]);
     const tol = (median(gaps) || 10) / 2;
 
+    /* "PA" può essere un elemento separato dal nome: lo attacco al nome che lo precede sulla stessa riga */
+    it.filter(i => !i.kind && /^PA$/i.test(i.s)).forEach(p => {
+      let best = null;
+      it.forEach(n => {
+        if (n === p || n.kind || /^PA$/i.test(n.s)) return;
+        if (Math.abs(n.y - p.y) > 4) return;
+        const gap = p.x - (n.x + n.w);
+        if (gap < -3 || gap > 12) return;
+        if (!best || gap < best.gap) best = { n, gap };
+      });
+      p.kind = 'pa';
+      if (best) best.n.paSep = true;
+    });
+
     const entries = [];
-    const seen = new Set();
+    const seen = new Map();
     it.forEach(i => {
       if (i.kind) return;
       let best = null;
@@ -229,13 +243,14 @@ const TURNI = (function () {
       if (!best) return;
       let g = null;
       centers.forEach(c => { const d = Math.abs(c.cx - i.cx); if (!g || d < g.d) g = { k: c.k, d }; });
-      const pa = /\bPA\b/i.test(i.s);
+      const pa = !!i.paSep || /\bPA\b/i.test(i.s);
       const name = i.s.replace(/\bPA\b/gi, '').replace(/\s+/g, ' ').trim();
       if (!name) return;
       const key = best.l.day + '|' + best.l.month + '|' + g.k + '|' + norm(name);
-      if (seen.has(key)) return;   // lo stesso nome compare in due mezze colonne
-      seen.add(key);
-      entries.push({ day: best.l.day, month: best.l.month, col: g.k, type: g.k === 'night' ? 'night' : 'day', name, pa });
+      const prev = seen.get(key);   // lo stesso nome compare in due mezze colonne
+      if (prev) { if (pa) prev.pa = true; return; }
+      const ent = { day: best.l.day, month: best.l.month, col: g.k, type: g.k === 'night' ? 'night' : 'day', name, pa };
+      seen.set(key, ent); entries.push(ent);
     });
 
     if (month === null) month = labels[0].month;
