@@ -485,6 +485,28 @@ if (typeof module !== 'undefined') module.exports = TURNI;
       colorId: s.pa ? '6' : (night ? '9' : '7')   /* PA arancione, notte blu scuro, giornata azzurro */
     };
   }
+  /* Toglie dal calendario i turni inseriti da questa pagina per lo stesso mese che non sono più nel PDF caricato
+     (si riconoscono dall'identificativo che comincia con "psusa" + anno e mese): così un PDF aggiornato sostituisce il precedente. */
+  async function gRemoveStale(base, hdr, keep) {
+    const y = shifts[0].y, m = shifts[0].m, pre = 'psusa' + y + p2(m + 1);
+    const from = new Date(y, m, 1); from.setDate(from.getDate() - 1);
+    const to = new Date(y, m + 1, 1); to.setDate(to.getDate() + 2);
+    const stale = []; let pageToken = '';
+    do {
+      const q = '?singleEvents=true&maxResults=250&timeMin=' + encodeURIComponent(from.toISOString()) + '&timeMax=' + encodeURIComponent(to.toISOString()) + (pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : '');
+      const r = await fetch(base + q, { headers: hdr });
+      if (!r.ok) throw new Error('lista ' + r.status);
+      const j = await r.json();
+      (j.items || []).forEach(ev => { if (ev.id && ev.id.indexOf(pre) === 0 && !keep.has(ev.id)) stale.push(ev.id); });
+      pageToken = j.nextPageToken || '';
+    } while (pageToken);
+    let removed = 0;
+    for (const id of stale) {
+      const r = await fetch(base + '/' + id, { method: 'DELETE', headers: hdr });
+      if (r.ok || r.status === 404 || r.status === 410) removed++;
+    }
+    return removed;
+  }
   async function gInsertAll(token) {
     const base = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
     const hdr = { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' };
@@ -502,9 +524,16 @@ if (typeof module !== 'undefined') module.exports = TURNI;
       } catch (e) { failed++; }
     }
     if (denied) { gSay('bad', 'Google non ha permesso di scrivere nel calendario. Controlla di aver accettato l’accesso al calendario e riprova.'); return; }
+    let removed = 0, cleanFailed = false;
+    if (!failed) {
+      try { removed = await gRemoveStale(base, hdr, new Set(shifts.map(x => eventBody(x).id))); }
+      catch (e) { cleanFailed = true; }
+    }
     const parts = [];
     if (added) parts.push(added + (added === 1 ? ' turno inserito' : ' turni inseriti'));
     if (updated) parts.push(updated + (updated === 1 ? ' aggiornato' : ' aggiornati'));
+    if (removed) parts.push(removed + (removed === 1 ? ' rimosso perché non più nel PDF' : ' rimossi perché non più nel PDF'));
+    if (cleanFailed) parts.push('non sono riuscito a controllare i turni vecchi da togliere');
     if (failed) parts.push(failed + ' non riusciti: riprova');
     gSay(failed ? 'bad' : 'ok', (failed ? '' : 'Fatto: ') + parts.join(', ') + (failed ? '.' : ' nel tuo calendario principale.'));
   }
